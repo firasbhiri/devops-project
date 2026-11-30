@@ -1,0 +1,17 @@
+# Jenkins local avec accès au Docker de l'hôte
+services:
+  jenkins:
+    build: .
+    container_name: jenkins
+    user: root
+    ports: ["8080:8080", "50000:50000"]
+    environment:
+      # Les conteneurs de l'app sont lancés sur le Docker de l'hôte : le smoke test les joint via l'hôte
+      - SMOKE_HOST=host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+volumes:
+  jenkins_home:

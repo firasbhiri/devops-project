@@ -1,0 +1,11 @@
+{
+  "name": "devops-demo-api",
+  "version": "1.0.0",
+  "description": "API de démonstration pour le projet DevOps - ISG Sousse 3 LIG",
+  "main": "app/server.js",
+  "scripts": {
+    "start": "node app/server.js",
+    "test": "node --test test/server.test.js"
+  },
+  "license": "MIT"
+}

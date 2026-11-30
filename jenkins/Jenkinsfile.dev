@@ -1,0 +1,97 @@
+// Build complet sur push dev
+// Déclencheur : push sur la branche dev (webhook GitHub)
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    timeout(time: 20, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '15'))
+    disableConcurrentBuilds(abortPrevious: true)
+  }
+
+  environment {
+    IMAGE        = 'devops-demo-api'
+    PIPELINE     = 'Build complet sur push dev'
+    APP_VERSION  = "dev-${env.BUILD_NUMBER}"
+    // Paramètre pour la démo d'un build FAILED : positionner BREAK_HEALTH=true
+    BREAK_HEALTH = "${params.BREAK_HEALTH}"
+  }
+
+  parameters {
+    booleanParam(name: 'BREAK_HEALTH', defaultValue: false,
+                 description: 'Simule un /health en erreur -> Smoke Test FAILED (démo)')
+  }
+
+  stages {
+    stage('Checkout') {
+      when { branch 'dev' }
+      steps {
+        checkout scm
+        sh 'git log -1 --pretty="Commit: %h - %s (%an)"'
+        echo "Branche/Tag: ${env.BRANCH_NAME ?: env.TAG_NAME}"
+      }
+    }
+
+    stage('Setup') {
+      when { branch 'dev' }
+      steps {
+        sh '''
+          docker --version
+          mkdir -p artifacts
+          chmod +x scripts/*.sh
+        '''
+      }
+    }
+
+    stage('Build') {
+      when { branch 'dev' }
+      parallel {
+        stage('Build Node 18') { steps { sh 'scripts/matrix.sh build 18 $IMAGE 3018 $APP_VERSION' } }
+        stage('Build Node 20') { steps { sh 'scripts/matrix.sh build 20 $IMAGE 3020 $APP_VERSION' } }
+        stage('Build Node 22') { steps { sh 'scripts/matrix.sh build 22 $IMAGE 3022 $APP_VERSION' } }
+      }
+    }
+
+    stage('Run (Docker)') {
+      when { branch 'dev' }
+      parallel {
+        stage('Run Node 18') { steps { sh 'scripts/matrix.sh run 18 $IMAGE 3018 $APP_VERSION' } }
+        stage('Run Node 20') { steps { sh 'scripts/matrix.sh run 20 $IMAGE 3020 $APP_VERSION' } }
+        stage('Run Node 22') { steps { sh 'scripts/matrix.sh run 22 $IMAGE 3022 $APP_VERSION' } }
+      }
+    }
+
+    stage('Smoke Test') {
+      when { branch 'dev' }
+      parallel {
+        stage('Smoke Node 18') { steps { sh 'scripts/matrix.sh smoke 18 $IMAGE 3018 $APP_VERSION' } }
+        stage('Smoke Node 20') { steps { sh 'scripts/matrix.sh smoke 20 $IMAGE 3020 $APP_VERSION' } }
+        stage('Smoke Node 22') { steps { sh 'scripts/matrix.sh smoke 22 $IMAGE 3022 $APP_VERSION' } }
+      }
+    }
+
+    stage('Archive Artifacts') {
+      when { branch 'dev' }
+      steps {
+        sh 'scripts/report.sh "$PIPELINE" "$BUILD_NUMBER" "$BRANCH_NAME" || true'
+        archiveArtifacts artifacts: 'artifacts/**', fingerprint: true
+      }
+    }
+  }
+
+  post {
+    always {
+      // Rapport + archivage même en cas d'échec (logs, résultats smoke, rapport)
+      sh 'scripts/report.sh "$PIPELINE" "$BUILD_NUMBER" "${BRANCH_NAME:-$TAG_NAME}" || true'
+      archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true, fingerprint: true
+      // Stage Cleanup (recommandé) : conteneurs et images temporaires
+      sh '''
+        for v in 18 20 22; do scripts/matrix.sh cleanup $v $IMAGE 0 || true; done
+        docker image prune -f || true
+      '''
+    }
+    success { echo "Pipeline $PIPELINE : PASSED" }
+    failure { echo "Pipeline $PIPELINE : FAILED - voir artifacts/pipeline-report.md" }
+  }
+}
